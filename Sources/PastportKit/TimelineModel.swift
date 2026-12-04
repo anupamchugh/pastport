@@ -275,6 +275,7 @@ public final class TimelineModel {
         importedHistory?.clear(); importedHistoryActive = false; sampleActive = false; importStatus = ""
         visits = []; movements = []; threads = []; travel = []; themes = []
         photoEvents = []; screenshots = []; turns = []; skepticReviews = [:]; historian = nil; input = ""; pendingQuestion = nil
+        timelineAnswerer.reset()
         coverage = ""; profile = ""; journeyReceipt = nil
         sites = []; trackerSignals = []; historyLoaded = false
         historyFocus = .overview; recommendedFocuses = [.overview]; suggestedQuestions = []
@@ -570,6 +571,7 @@ public final class TimelineModel {
             codex.revoke()
             movements = []; threads = []; travel = []; themes = []; visits = []
             sites = []; trackerSignals = []; historyLoaded = false; turns = []; skepticReviews = [:]; historian = nil; journeyReceipt = nil
+            timelineAnswerer.reset()
             agentTrailStops = []; agentTrailStatus = ""; agentTrailRunning = false
             let oldJourney = journey; journey = nil
             await oldJourney?.clear()
@@ -900,6 +902,11 @@ public final class TimelineModel {
             }
             status = "Answer could not finish: \(error.localizedDescription)"
         }
+    }
+
+    /// Loads the timeline model when the Ask screen opens, so the first answer starts sooner.
+    public func prewarmTimelineAnswers() {
+        timelineAnswerer.prewarm()
     }
 
     private func answerFromTimeline(_ q: String, turnID: UUID, token: UUID) async {
