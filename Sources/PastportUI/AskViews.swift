@@ -30,6 +30,7 @@ public struct EvidenceAskView: View {
             .defaultScrollAnchor(.topLeading, for: .alignment)
             if model.hasContent { AskComposer(model: model) }
         }
+        .task { model.prewarmTimelineAnswers() }
     }
 
     @ViewBuilder private var starters: some View {
