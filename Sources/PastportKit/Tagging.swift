@@ -33,12 +33,12 @@ public enum Guided {
     /// model declines — a refusal on one thread shouldn't sink a whole monthly brief.
     public static func narrate(_ thread: IntentThread,
                                instruction: String? = nil) async throws -> ThreadNarration? {
+        // One-shot: each thread is narrated on its own, so nothing carries over between threads.
         let session = LanguageModelSession(instructions: """
             You read a person's own browsing, on device, for that person. Be plain and \
             specific. Never judge them. Never name a place, company, or product that is \
             not written verbatim in the input.
             """)
-        session.prewarm()
         do {
             let response = try await session.respond(
                 to: Threads.narrationPrompt(for: thread, instruction: instruction),

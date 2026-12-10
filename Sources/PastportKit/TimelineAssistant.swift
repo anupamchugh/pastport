@@ -173,7 +173,17 @@ public final class TimelineProfileState: @unchecked Sendable {
 
 /// The seam between the timeline and a language model. Tests use a fake.
 public protocol TimelineAnswering: Sendable {
+    /// Answers `question` in the current conversation, so it can follow on from earlier questions.
     func answer(_ question: String, evidence: TimelineEvidence) -> AsyncThrowingStream<TimelineAnswerProgress, any Error>
+    /// Loads the model when the Ask screen opens, well before the first question.
+    func prewarm()
+    /// Starts a new conversation: earlier questions and answers are forgotten.
+    func reset()
+}
+
+extension TimelineAnswering {
+    public func prewarm() {}
+    public func reset() {}
 }
 
 /// Which read-only tools the model gets on each trail. Shared by the iOS 26 and iOS 27 paths.
@@ -237,14 +247,46 @@ public enum TimelineAnswerPolicy {
 
 import FoundationModels
 
-/// Apple's on-device model with three read-only tools over the in-memory evidence.
-public struct FoundationTimelineAnswerer: TimelineAnswering {
-    public init() {}
+/// Apple's on-device model with read-only tools over the in-memory evidence. One session holds the whole
+/// conversation, so a follow-up question sees the earlier turns; each question updates the evidence and trail
+/// the session's dynamic profile reads.
+public final class FoundationTimelineAnswerer: TimelineAnswering {
+    private let state = TimelineProfileState(evidence: TimelineEvidence(window: "", photoEvents: [], screenshots: [], historyAvailable: false))
+    private let log = TimelineToolLog()
+    private let availability: @Sendable () -> SystemLanguageModel.Availability
+    let session: LanguageModelSession
+
+    public convenience init() {
+        self.init(model: SystemLanguageModel.default, availability: { SystemLanguageModel.default.availability })
+    }
+
+    init(model: some LanguageModel, availability: @escaping @Sendable () -> SystemLanguageModel.Availability) {
+        self.availability = availability
+        #if compiler(>=6.4)
+        session = LanguageModelSession(profile: TimelineDynamicProfile(state: state, log: log).model(model))
+        #else
+        session = LanguageModelSession(model: model, tools: Self.tools(for: state.snapshot, log: log),
+                                       instructions: TimelineAnswerPolicy.instructions)
+        #endif
+    }
+
+    public func prewarm() {
+        guard case .available = availability() else { return }
+        session.prewarm()
+    }
+
+    public func reset() {
+        guard !session.isResponding else { return }
+        session.transcript = Transcript()
+    }
 
     public func answer(_ question: String, evidence: TimelineEvidence) -> AsyncThrowingStream<TimelineAnswerProgress, any Error> {
-        AsyncThrowingStream { continuation in
+        let session = session
+        let state = state
+        let log = log
+        let availability = availability()
+        return AsyncThrowingStream { continuation in
             let task = Task {
-                let availability = SystemLanguageModel.default.availability
                 guard case .available = availability else {
                     continuation.yield(TimelineAnswerProgress(
                         text: evidence.deterministicSummary,
@@ -253,8 +295,8 @@ public struct FoundationTimelineAnswerer: TimelineAnswering {
                     continuation.finish()
                     return
                 }
-                let log = TimelineToolLog()
-                let session = Self.session(for: evidence, log: log)
+                state.update(evidence)
+                log.clear()
                 var shown = ""
                 var raw = ""
                 var claimed: [EvidenceKind] = []
@@ -285,15 +327,6 @@ public struct FoundationTimelineAnswerer: TimelineAnswering {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
-    }
-
-    /// iOS 27: a dynamic profile keyed on the trail. iOS 26: the same tools, chosen up front.
-    static func session(for evidence: TimelineEvidence, log: TimelineToolLog) -> LanguageModelSession {
-        #if compiler(>=6.4)
-        return LanguageModelSession(profile: TimelineDynamicProfile(state: TimelineProfileState(evidence: evidence), log: log))
-        #else
-        return LanguageModelSession(tools: tools(for: evidence, log: log), instructions: TimelineAnswerPolicy.instructions)
-        #endif
     }
 
     /// The tools named by `TimelineTools.names(for:)` for the evidence's trail, in that order.
@@ -393,6 +426,12 @@ final class TimelineToolLog: @unchecked Sendable {
     func record(_ name: String) {
         lock.lock(); defer { lock.unlock() }
         if !recorded.contains(name) { recorded.append(name) }
+    }
+
+    /// Forgets the tools of the previous answer.
+    func clear() {
+        lock.lock(); defer { lock.unlock() }
+        recorded = []
     }
 
     var names: [String] {
