@@ -226,10 +226,70 @@ struct McpAccessTests {
         #expect(!r.isError && approver.requests.isEmpty && r.structured?["state"]?.stringValue == "ready")
     }
 
+    @Test("query trails refuses a missing or oversized date window before asking")
+    func queryTrailsRequiresADateCap() async {
+        let approver = ScriptedApprover(.approve(lifetime: 60))
+        let broker = makeBroker(approver: approver)
+        let id = UUID()
+        let missing = await broker.callTool(connection: id, identity: codex, name: "pastport_query_trails", arguments: args([:]))
+        let wide = await broker.callTool(connection: id, identity: codex, name: "pastport_query_trails", arguments: args([
+            "from": .string("2020-01-01T00:00:00Z"),
+            "to": .string("2026-01-01T00:00:00Z"),
+        ]))
+        #expect(missing.isError && wide.isError && approver.requests.isEmpty)
+    }
+
+    @Test("query trails returns the booking the compiler found, after approval, without the query string")
+    func queryTrailsReturnsCompiledBookings() async {
+        let approver = ScriptedApprover(.approve(lifetime: 60))
+        let view = McpHistoryView(visits: [
+            Visit(time: day, title: "Booking confirmed", url: "https://stay.example/booking/confirmation?id=SECRET"),
+        ], windowDescription: "one day")
+        let broker = McpBroker(source: { view }, approver: approver)
+        let result = await broker.callTool(connection: UUID(), identity: codex, name: "pastport_query_trails", arguments: args([
+            "from": .string("2026-12-01T00:00:00Z"),
+            "to": .string("2027-02-01T00:00:00Z"),
+        ]))
+        #expect(!result.isError)
+        #expect(approver.requests.map(\.scope) == [.query])
+        if case .array(let rows)? = result.structured?["bookings"] {
+            #expect(rows.first?["site"]?.stringValue == "stay.example")
+            #expect(rows.first?["kind"]?.stringValue == "confirmation")
+        } else {
+            Issue.record("no bookings")
+        }
+        #expect(!result.text.contains("SECRET"))
+        #expect(!result.text.localizedCaseInsensitiveContains("select"))
+    }
+
+    @Test("a headless broker still refuses a locked history and does not ask")
+    func headlessSkipsThePersonOnlyWhenHistoryIsLoaded() async {
+        let approver = ScriptedApprover(.deny)
+        var settings = McpBroker.Settings()
+        settings.skipPersonApproval = true
+        let unlocked = makeBroker(approver: approver, settings: settings)
+        let found = await unlocked.callTool(
+            connection: UUID(), identity: codex, name: "pastport_search", arguments: args(["query": .string("paris")])
+        )
+        #expect(!found.isError)
+        #expect(approver.requests.isEmpty)
+        #expect(found.text.contains("guide.example"))
+        #expect(!found.text.contains("SECRET"))
+        #expect(!found.text.contains("clinic"))
+
+        let lock = Lockable()
+        lock.set(false)
+        let locked = makeBroker(approver: approver, lock: lock, settings: settings)
+        let refused = await locked.callTool(
+            connection: UUID(), identity: codex, name: "pastport_search", arguments: args(["query": .string("paris")])
+        )
+        #expect(refused.isError && approver.requests.isEmpty)
+    }
+
     @Test("no tool offers writing, files, network or commands; every tool is read-only and closed")
     func toolListIsSmall() {
         let names = McpBroker.tools.compactMap { $0["name"]?.stringValue }
-        #expect(names == ["pastport_status", "pastport_search", "pastport_top_sites"])
+        #expect(names == ["pastport_status", "pastport_search", "pastport_top_sites", "pastport_query_trails"])
         for tool in McpBroker.tools {
             #expect(tool["annotations"]?["readOnlyHint"] == .bool(true))
             #expect(tool["annotations"]?["openWorldHint"] == .bool(false))
@@ -271,7 +331,7 @@ struct McpSessionTests {
 
         session.receive(line(["jsonrpc": .string("2.0"), "id": .int(3), "method": .string("tools/list")]), send: { out.add($0) })
         guard case .array(let tools)? = try await waitFor(out, id: 3)["result"]?["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.count == 3)
+        #expect(tools.count == 4)
 
         session.receive(line(["jsonrpc": .string("2.0"), "id": .int(4), "method": .string("tools/call"),
                               "params": .object(["name": .string("pastport_top_sites"), "arguments": .object([:])])]), send: { out.add($0) })

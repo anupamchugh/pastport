@@ -10,11 +10,13 @@ import Foundation
 public enum McpScope: String, CaseIterable, Sendable, Hashable {
     case search = "history.search"
     case topSites = "history.top_sites"
+    case query = "history.query"
 
     public var summary: String {
         switch self {
         case .search: "search the pages in your unlocked history (titles, sites and days; no query strings)"
         case .topSites: "see which sites you visit most in your unlocked history window (site names and counts)"
+        case .query: "run a history query you can read, inside a date window you set (booking pages, sites and days; no query strings)"
         }
     }
 }
@@ -94,6 +96,9 @@ public actor McpBroker {
         public var denialCooldown: TimeInterval = 5 * 60
         public var callsPerMinute = 20
         public var maxResults = 10
+        /// A process started with `--no-lock` or `PASTPORT_NO_LOCK=1` sets this.
+        /// History must already be loaded. The person is not asked again for each scope.
+        public var skipPersonApproval = false
         public init() {}
     }
 
@@ -166,6 +171,14 @@ public actor McpBroker {
              "List the sites visited most in the person's unlocked history window, with visit counts. Needs the person's approval of history.top_sites.",
              properties: ["limit": .object(["type": .string("integer"), "description": .string("How many sites, 1 to 10. Default 5.")])],
              required: []),
+        tool("pastport_query_trails",
+             "Run a pastport.history_query.v1 query against the unlocked history. from and to are required, and the window must be 366 days or less. Needs the person's approval of history.query. Returns booking pages the query selects: site, kind, day and a short path. No query strings. A page being opened does not prove a purchase.",
+             properties: [
+                "from": .object(["type": .string("string"), "description": .string("Window start, ISO-8601.")]),
+                "to": .object(["type": .string("string"), "description": .string("Window end, ISO-8601. At most 366 days after from.")]),
+                "query": .object(["type": .string("object"), "description": .string("Optional pastport.history_query.v1 object. Defaults to the bookings query.")]),
+             ],
+             required: ["from", "to"]),
     ]
 
     private static func tool(_ name: String, _ description: String,
@@ -200,6 +213,22 @@ public actor McpBroker {
             case "pastport_top_sites":
                 let view = try await authorize(connection: connection, identity: identity, scope: .topSites)
                 return topSites(view, limit: limit(arguments))
+            case "pastport_query_trails":
+                guard let window = dateWindow(arguments) else {
+                    return .failure("from and to are required ISO-8601 dates, at most 366 days apart.")
+                }
+                let query: HistoryQuery
+                if let raw = arguments?["query"], raw != .null {
+                    guard let data = try? JSONEncoder().encode(raw),
+                          let decoded = try? HistoryQuery.decode(data) else {
+                        return .failure("query must be a pastport.history_query.v1 object.")
+                    }
+                    query = decoded
+                } else {
+                    query = .bookings
+                }
+                let view = try await authorize(connection: connection, identity: identity, scope: .query)
+                return queryTrails(view, query: .all([query, window]))
             default:
                 return .failure("Unknown tool.")
             }
@@ -226,7 +255,11 @@ public actor McpBroker {
         let current = now()
         if let until = denials[connection]?[scope], until > current { throw Refusal.denied }
         if (grants[connection]?[scope] ?? .distantPast) <= current {
-            try await askPerson(connection: connection, identity: identity, scope: scope)
+            if settings.skipPersonApproval {
+                grants[connection, default: [:]][scope] = current.addingTimeInterval(settings.grantLifetime)
+            } else {
+                try await askPerson(connection: connection, identity: identity, scope: scope)
+            }
         }
         // Re-read after any wait: the lock may have landed while the question was open.
         guard live.contains(connection), let view = await source() else { throw Refusal.locked }
@@ -313,6 +346,42 @@ public actor McpBroker {
             "sites": .array(top.map { .object(["site": .string($0.key), "visits": .int($0.value)]) }),
         ])
         return McpToolResult(text: McpSanitizer.render(structured), structured: structured, isError: false)
+    }
+
+    private func dateWindow(_ arguments: JSONValue?) -> HistoryQuery? {
+        guard let from = isoDate(arguments?["from"]?.stringValue),
+              let to = isoDate(arguments?["to"]?.stringValue),
+              to >= from,
+              to.timeIntervalSince(from) <= 366 * 24 * 60 * 60 else { return nil }
+        return .dateWindow(start: from, end: to)
+    }
+
+    private func isoDate(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
+    }
+
+    private func queryTrails(_ view: McpHistoryView, query: HistoryQuery) -> McpToolResult {
+        let visible = view.visits.filter { !SensitiveTopics.matches($0.title + " " + $0.cleanURL) }
+        let rows: [JSONValue] = query.bookings(in: visible).prefix(settings.maxResults).map { booking in
+            let page = McpSanitizer.page(Visit(time: booking.time, title: booking.title, url: booking.url))
+            return .object([
+                "site": .string(page.site),
+                "kind": .string(booking.kind.rawValue),
+                "day": .string(McpSanitizer.day(booking.time)),
+                "path": .string(page.path),
+            ])
+        }
+        let structured: JSONValue = .object([
+            "window": .string(view.windowDescription),
+            "query": (try? JSONDecoder().decode(JSONValue.self, from: query.jsonData())) ?? .null,
+            "bookings": .array(rows),
+            "note": .string("A page was opened. It does not prove a purchase, reservation or completed trip."),
+        ])
+        let text = rows.isEmpty ? "No booking pages matched in \(view.windowDescription)." : McpSanitizer.render(structured)
+        return McpToolResult(text: text, structured: structured, isError: false)
     }
 }
 

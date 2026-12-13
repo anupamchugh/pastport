@@ -23,7 +23,7 @@ func runProcess(_ launchPath: String, _ arguments: [String]) throws -> String {
 }
 
 /// All Safari history databases: the legacy path plus any Safari 17+ per-profile DBs.
-func historyDatabases() -> [URL] {
+public func historyDatabases() -> [URL] {
     let fm = FileManager.default
     let home = fm.homeDirectoryForCurrentUser
     var dbs: [URL] = []
@@ -190,6 +190,47 @@ public func fetchVisits(days: Int, keyword: String?, limit: Int, hosts: [String]
         .sorted { $0.time > $1.time }
         .filter { seen.insert("\($0.time.timeIntervalSinceReferenceDate)|\($0.url)").inserted }
     return Array(deduped.prefix(limit))
+}
+
+/// Read a Chromium history database (Chrome or Arc) from a copy. `visit_time` is microseconds
+/// since 1601-01-01. The caller passes the file. This does not look up a default profile.
+public func fetchChromiumVisits(database: URL, limit: Int = 1_000) throws -> [Visit] {
+    guard limit > 0 else { throw CLIError.msg("History limit must be positive.") }
+    let offset = Int64(BrowserClock.chromiumEpochOffset)
+    let sql = """
+    SELECT CAST((visits.visit_time / 1000000) - \(offset) AS INTEGER) AS t,
+    IFNULL(urls.title, '') AS title, urls.url AS url
+    FROM visits JOIN urls ON urls.id = visits.url
+    ORDER BY visits.visit_time DESC LIMIT \(limit);
+    """
+    return try queryCopy(of: database, sql: sql).compactMap { row in
+        let seconds = (row["t"] as? NSNumber)?.doubleValue ?? 0
+        let url = row["url"] as? String ?? ""
+        guard seconds > 0, !url.isEmpty else { return nil }
+        return Visit(
+            time: Date(timeIntervalSince1970: seconds),
+            title: row["title"] as? String ?? "",
+            url: url
+        )
+    }
+}
+
+/// Ask Safari, which is already running, for its open tabs. Titles and URLs are parsed afterwards.
+public func fetchLiveSafariTabs() throws -> [LiveTab] {
+    let script = """
+    tell application "Safari"
+      set output to ""
+      repeat with w in windows
+        set n to 0
+        repeat with t in tabs of w
+          set n to n + 1
+          set output to output & (id of w as text) & tab & (n as text) & tab & (name of t as text) & tab & (URL of t as text) & linefeed
+        end repeat
+      end repeat
+      return output
+    end tell
+    """
+    return LiveTabParser.parse(try runProcess("/usr/bin/osascript", ["-e", script]))
 }
 
 /// Fire a native macOS notification. No entitlement needed, and nothing detector-specific

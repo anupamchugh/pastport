@@ -25,7 +25,9 @@ struct SelectedEvidence: View {
         case .travel:
             Text("Trips and bookings").font(.title3.bold())
             Text("A confirmation or itinerary page in your history shows it was opened. It does not prove anything was bought.").font(.caption).foregroundStyle(.secondary)
-            ForEach(model.travel.prefix(24)) { TravelRow(booking: $0) }
+            QueryChips(chips: model.trailQuery.chips()) { model.toggleTrailChip($0) }
+            let rows = model.bookings(matching: model.trailQuery)
+            ForEach(rows.prefix(24), id: \.key) { TravelRow(booking: $0) }
         case .privacy:
             Text("Trackers").font(.title3.bold())
             Text("Patterns in the links you opened. They do not show what a company stored.").font(.caption).foregroundStyle(.secondary)
@@ -41,6 +43,29 @@ struct SelectedEvidence: View {
             Text("Links that carry a location").font(.title3.bold())
             Text("Map links you opened. A link does not mean you went there.").font(.caption).foregroundStyle(.secondary)
             ForEach(model.movements.prefix(24)) { MovementCard(leak: $0) }
+        }
+    }
+}
+
+private struct QueryChips: View {
+    let chips: [HistoryQueryChip]
+    let toggle: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(chips) { chip in
+                    Button { toggle(chip.id) } label: {
+                        Text(chip.title)
+                            .font(.subheadline.weight(chip.on ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(chip.on ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(chip.on ? .isSelected : [])
+                }
+            }
         }
     }
 }

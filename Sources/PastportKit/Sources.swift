@@ -25,6 +25,12 @@ public struct DeviceAuthenticator: Authenticating {
     public init() {}
 
     public func unlock(reason: String, graceMinutes: Int) async -> UnlockResult {
+        if HeadlessLock.requested(
+            arguments: CommandLine.arguments,
+            environment: ProcessInfo.processInfo.environment
+        ) {
+            return .unlocked
+        }
         let code = await Task.detached {
             SessionLock.ensureUnlocked(reason: reason, graceMinutes: graceMinutes)
         }.value

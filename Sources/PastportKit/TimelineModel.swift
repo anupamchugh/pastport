@@ -108,6 +108,8 @@ public final class TimelineModel {
     public internal(set) var movements: [LocationLeak] = []
     public internal(set) var threads: [IntentThread] = []
     public internal(set) var travel: [Booking] = []
+    /// The travel question shown as chips. Toggling a chip replaces this and the list reruns it.
+    public var trailQuery: HistoryQuery = .bookings
     public internal(set) var themes: [(name: String, visits: Int)] = []
 
     public internal(set) var turns: [AskTurn] = []
@@ -216,6 +218,15 @@ public final class TimelineModel {
 
     /// What a connected coding agent may be shown, once the person approves: only the unlocked, retained
     /// history this session already read. Nil while locked or before a read.
+    public func toggleTrailChip(_ id: String) {
+        trailQuery = trailQuery.togglingChip(id)
+    }
+
+    /// Bookings in the unlocked window that the current trail query selects.
+    public func bookings(matching query: HistoryQuery) -> [Booking] {
+        query.bookings(in: visits).filter(\.isTravel)
+    }
+
     var mcpHistoryView: McpHistoryView? {
         guard !isLocked, historyLoaded, importedHistory == nil, !visits.isEmpty else { return nil }
         return McpHistoryView(visits: visits, windowDescription: "\(windowTitle) · \(visits.count) pages")
@@ -273,7 +284,7 @@ public final class TimelineModel {
         unlocked = false; busy = false; isLocked = true
         codex.revoke()
         importedHistory?.clear(); importedHistoryActive = false; sampleActive = false; importStatus = ""
-        visits = []; movements = []; threads = []; travel = []; themes = []
+        visits = []; movements = []; threads = []; travel = []; themes = []; trailQuery = .bookings
         photoEvents = []; screenshots = []; turns = []; skepticReviews = [:]; historian = nil; input = ""; pendingQuestion = nil
         timelineAnswerer.reset()
         coverage = ""; profile = ""; journeyReceipt = nil
@@ -569,7 +580,7 @@ public final class TimelineModel {
                 }
             }
             codex.revoke()
-            movements = []; threads = []; travel = []; themes = []; visits = []
+            movements = []; threads = []; travel = []; themes = []; visits = []; trailQuery = .bookings
             sites = []; trackerSignals = []; historyLoaded = false; turns = []; skepticReviews = [:]; historian = nil; journeyReceipt = nil
             timelineAnswerer.reset()
             agentTrailStops = []; agentTrailStatus = ""; agentTrailRunning = false

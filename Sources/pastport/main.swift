@@ -26,6 +26,11 @@ COMMANDS
   trackers          outbound interstitials / redirects / UTM (deterministic)  [SQL only]
   bookings          confirmations, itineraries, receipts you actually made    [SQL only]
   photos            photo bursts and scene labels from local Photos            [Photos]
+  doctor            check sqlite3, History.db, and whether this process skips the lock
+  export            print scrubbed pages as JSON (no query strings)            [SQL only]
+  clusters          roll visits up by site                                      [SQL only]
+  chromium <file>   read a Chrome or Arc History file you name                  [SQL only]
+  tabs [file]       parse a tab listing, or `--live` to ask the running Safari
   mcp               stdio bridge for Codex to the Pastport app (the app asks you first)
   ask-eval          score the app's Ask on a fictional history (on-device model)
   help              show this help
@@ -41,10 +46,13 @@ OPTIONS
   --relock          force a fresh Touch ID prompt and clear the grace window
   --sql             skip the model; print the raw rows only
   --raw             show unstripped URLs (query strings intact) for inspection
+  --no-lock         skip Touch ID in this process (or set PASTPORT_NO_LOCK=1)
+  --live            with `tabs`, ask Safari for the tabs it has open
   -h, --help        show this help
 
 PRIVACY
-  Touch ID is required. `recent/search/top/when/stats/trackers` never touch a model.
+  Touch ID is required unless this process was started with --no-lock or PASTPORT_NO_LOCK=1.
+  `recent/search/top/when/stats/trackers` never touch a model.
   `brief/trail/ask/agent` run on a LOCAL model — nothing leaves this Mac.
   Query strings are stripped from every URL shown or sent (except with --raw).
 """
@@ -59,6 +67,7 @@ var wantHelp = false
 var grace = 480          // minutes to reuse a Touch ID unlock — a workday (0 = every time)
 var relock = false       // force a fresh prompt and clear the grace window
 var showRaw = false      // --raw: show unstripped URLs (query strings intact)
+var liveTabs = false     // --live: `tabs` asks the running Safari
 var interval = 300       // --interval: seconds between polls in `watch`
 var daysExplicit = false  // did the user pass --days? (brief/agent default to a month otherwise)
 var limitExplicit = false // did the user pass --limit? (`threads` shows 12 otherwise)
@@ -78,6 +87,8 @@ while let arg = it.next() {
     case "--sql": sqlOnly = true
     case "--all": allRetained = true
     case "--raw": showRaw = true
+    case "--no-lock": break
+    case "--live": liveTabs = true
     case "-h", "--help", "help": wantHelp = true
     default: positionals.append(arg)
     }
@@ -87,6 +98,10 @@ if wantHelp { print(usage); exit(0) }
 
 let command = positionals.first ?? "brief"
 let query = positionals.dropFirst().joined(separator: " ")
+let noLock = HeadlessLock.requested(
+    arguments: CommandLine.arguments,
+    environment: ProcessInfo.processInfo.environment
+)
 
 if allRetained && command != "agent" {
     FileHandle.standardError.write(Data("pastport: --all is supported by the agent command.\n".utf8))
@@ -104,15 +119,35 @@ func fail(_ message: String) -> Never {
 // `mcp` reads no history: the Pastport app answers, after the person approves each request there.
 if command == "mcp" { McpBridge.run() }
 
+if command == "doctor" {
+    let databases = historyDatabases()
+    let readable = !databases.isEmpty && databases.allSatisfy {
+        FileManager.default.isReadableFile(atPath: $0.path)
+    }
+    let checks = PastportDoctor.checks(PastportDoctor.Probe(
+        sqlite3Executable: FileManager.default.isExecutableFile(atPath: "/usr/bin/sqlite3"),
+        historyDatabaseCount: databases.count,
+        historyReadable: readable,
+        headless: noLock
+    ))
+    print(PastportDoctor.text(checks))
+    let healthy = checks.allSatisfy { $0.passed }
+    exit(healthy ? 0 : 1)
+}
+
 // ---- Step 0: biometric gate (reuses a recent unlock within --grace minutes) ----
-if relock { SessionLock.relock() }
-switch SessionLock.ensureUnlocked(
-    reason: "unlock your Safari browsing history",
-    graceMinutes: relock ? 0 : grace
-) {
-case 0: break
-case 2: fail("no Touch ID and no passcode set — history kept closed.")
-default: fail("biometric unlock cancelled or failed — history kept closed.")
+if noLock {
+    FileHandle.standardError.write(Data("pastport: Touch ID skipped for this process.\n".utf8))
+} else {
+    if relock { SessionLock.relock() }
+    switch SessionLock.ensureUnlocked(
+        reason: "unlock your Safari browsing history",
+        graceMinutes: relock ? 0 : grace
+    ) {
+    case 0: break
+    case 2: fail("no Touch ID and no passcode set — history kept closed.")
+    default: fail("biometric unlock cancelled or failed — history kept closed.")
+    }
 }
 
 // ---- fetch helper with a friendly Full Disk Access hint ----
@@ -436,6 +471,47 @@ case "ask-eval":
         return reply.text
     }
     print(AskEval.table(results))
+
+case "export":
+    print(PageListing.json(loadVisits(keyword: nil, fetchLimit: 300_000)))
+
+case "clusters":
+    let groups = HostClusters.group(loadVisits(keyword: nil, fetchLimit: 300_000))
+    if groups.isEmpty { print("No sites in the last \(days) day(s)."); break }
+    print("Sites — last \(days) day(s)\n")
+    for group in groups.prefix(25) {
+        print("  \(String(group.visits).padding(toLength: 5, withPad: " ", startingAt: 0)) \(group.site)")
+    }
+
+case "chromium":
+    if query.isEmpty { fail("`chromium` needs the path of a History database.") }
+    do {
+        print(PageListing.json(try fetchChromiumVisits(database: URL(filePath: query), limit: limit)))
+    } catch { fail("\(error)") }
+
+case "tabs":
+    if liveTabs && !query.isEmpty { fail("`tabs --live` reads Safari. Do not also pass a file.") }
+    let tabs: [LiveTab]
+    if liveTabs {
+        do { tabs = try fetchLiveSafariTabs() } catch { fail("\(error)") }
+    } else {
+        let text: String
+        if query.isEmpty {
+            text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+        } else {
+            do { text = try String(contentsOfFile: query, encoding: .utf8) }
+            catch { fail("could not read \(query): \(error)") }
+        }
+        tabs = LiveTabParser.parse(text)
+    }
+    if tabs.isEmpty { print("No tabs."); break }
+    for tab in tabs {
+        let where_ = [tab.window.map { "window \($0)" }, tab.index.map { "tab \($0)" }]
+            .compactMap { $0 }.joined(separator: " ")
+        let label = tab.title.isEmpty ? tab.url : tab.title
+        print(where_.isEmpty ? label : "\(where_)  \(label)")
+        print("    \(tab.url)")
+    }
 
 case "agent":
     if !daysExplicit { days = 30 }   // give the agent a month to drill into

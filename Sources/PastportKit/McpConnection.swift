@@ -24,6 +24,13 @@ public final class McpConnection {
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<McpApprovalDecision, Never>] = [:]
 
     public init(settings: McpBroker.Settings = McpBroker.Settings()) {
+        var settings = settings
+        if HeadlessLock.requested(
+            arguments: CommandLine.arguments,
+            environment: ProcessInfo.processInfo.environment
+        ) {
+            settings.skipPersonApproval = true
+        }
         let box = history
         let relay = Relay()
         broker = McpBroker(settings: settings, source: { await box.read() }, approver: relay)
