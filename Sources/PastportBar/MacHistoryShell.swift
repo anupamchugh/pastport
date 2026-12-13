@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import MusicKit
 import PastportConnected
 import PastportKit
 import PastportUI
@@ -15,6 +16,10 @@ struct MacHistoryShell: View {
     @State private var nights: [DailyNightMetric] = []
     @State private var nightNote = ""
     @State private var nightBusy = false
+    @State private var musicDays: [DailyMusicActivity] = []
+    @State private var musicNote = ""
+    @State private var musicBusy = false
+    @State private var musicRequestID: UUID?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -27,7 +32,11 @@ struct MacHistoryShell: View {
         }
         .background(Palette.background)
         .onChange(of: model.historyLoaded) { _, loaded in
-            if !loaded { selectedVisit = nil; query = ""; section = .pages; nights = []; nightNote = "" }
+            if !loaded {
+                selectedVisit = nil; query = ""; section = .pages
+                nights = []; nightNote = ""
+                musicDays = []; musicNote = ""; musicBusy = false; musicRequestID = nil
+            }
         }
     }
 
@@ -42,6 +51,7 @@ struct MacHistoryShell: View {
                 Section("Ask") {
                     Label("Ask", systemImage: "bubble.left.and.text.bubble.right").tag(MacSection.ask)
                     Label("Night", systemImage: "moon.stars").tag(MacSection.night)
+                    Label("Music", systemImage: "music.note.list").tag(MacSection.music)
                     Label("Alfred", systemImage: "link").tag(MacSection.alfred)
                     Label("Codex", systemImage: "terminal").tag(MacSection.codex)
                 }
@@ -55,6 +65,7 @@ struct MacHistoryShell: View {
             case .tabs: openTabs
             case .ask: EvidenceAskView(model: model)
             case .night: night
+            case .music: music
             case .alfred: AlfredReferencesView(model: model)
             case .codex: CodexConnectionView(model: model)
             }
@@ -147,6 +158,46 @@ struct MacHistoryShell: View {
         }
     }
 
+    private var music: some View {
+        RecentMusicView(days: musicDays, note: musicNote, busy: musicBusy, review: reviewRecentMusic)
+    }
+
+    private func reviewRecentMusic() {
+        let requestID = UUID()
+        musicRequestID = requestID
+        musicBusy = true
+        musicNote = ""
+        musicDays = []
+
+        Task { @MainActor in
+            defer {
+                if musicRequestID == requestID { musicBusy = false }
+            }
+            var status = MusicAuthorization.currentStatus
+            if status == .notDetermined { status = await MusicAuthorization.request() }
+            guard musicRequestID == requestID, model.historyLoaded else { return }
+            guard status == .authorized else {
+                musicNote = "Music access is off. Allow it in System Settings, then try again."
+                return
+            }
+
+            do {
+                var request = MusicRecentlyPlayedRequest<Song>()
+                request.limit = 100
+                let response = try await request.response()
+                guard musicRequestID == requestID, model.historyLoaded else { return }
+                let dates = response.items.compactMap(\.lastPlayedDate)
+                musicDays = MusicActivitySummary.days(from: dates, daysBack: 7)
+                musicNote = dates.isEmpty
+                    ? "Apple Music returned no recent items with a last-played date."
+                    : "The chart counts recent response items by their last-played date."
+            } catch {
+                guard musicRequestID == requestID, model.historyLoaded else { return }
+                musicNote = "Apple Music could not return recent tracks. Try again later."
+            }
+        }
+    }
+
     private var readingList: some View {
         List {
             if model.safariReadingList.isEmpty {
@@ -196,7 +247,7 @@ struct MacHistoryShell: View {
 }
 
 private enum MacSection: Hashable {
-    case pages, reading, tabs, ask, night, alfred, codex
+    case pages, reading, tabs, ask, night, music, alfred, codex
 }
 
 /// Sleep hours from Health beside pages opened from 11 p.m. to 4 a.m. Cleared on lock.
@@ -235,6 +286,52 @@ private struct NightCompareView: View {
                             .font(.callout)
                             .foregroundStyle(Palette.ink)
                             .textSelection(.enabled)
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 640, alignment: .leading)
+        }
+        .background(Palette.background)
+    }
+}
+
+private struct RecentMusicView: View {
+    let days: [DailyMusicActivity]
+    let note: String
+    let busy: Bool
+    let review: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Music").font(.system(.title2, design: .serif).weight(.semibold)).foregroundStyle(Palette.ink)
+                Text("This counts up to 100 recent MusicKit items by each track’s last-played date. It does not measure listening minutes or a complete play count. MusicKit may contact Apple Music; no Safari history is included. Lock clears this summary.")
+                    .font(.footnote).foregroundStyle(Palette.muted)
+                Button(busy ? "Checking Apple Music…" : "Check the last 7 days", systemImage: "music.note.list", action: review)
+                    .buttonStyle(.borderedProminent).tint(Palette.accent)
+                    .disabled(busy)
+                    .frame(minHeight: 44)
+                if busy { ProgressView().controlSize(.small) }
+                if !note.isEmpty {
+                    Text(note).font(.footnote).foregroundStyle(Palette.ink).textSelection(.enabled)
+                }
+                if days.contains(where: { $0.itemCount > 0 }) {
+                    Chart(days) { day in
+                        BarMark(
+                            x: .value("Last played", day.day, unit: .day),
+                            y: .value("Returned items", day.itemCount)
+                        )
+                    }
+                    .frame(height: 150)
+                    .accessibilityLabel("Recent MusicKit items by last-played day")
+                    ForEach(days.filter { $0.itemCount > 0 }) { day in
+                        HStack {
+                            Text(day.day.formatted(date: .abbreviated, time: .omitted))
+                            Spacer()
+                            Text("\(day.itemCount) returned items")
+                        }
+                        .font(.callout).foregroundStyle(Palette.ink)
                     }
                 }
             }

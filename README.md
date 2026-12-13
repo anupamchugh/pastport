@@ -31,6 +31,8 @@ If macOS refuses the history copy, the locked screen explains Full Disk Access a
 
 Alfred lists GitHub repository names from a Batmobile helper you choose. It does not show clipboard text.
 
+**Music** can show a daily count of up to 100 recent MusicKit items by last-played date for the last seven days. You request the summary after unlocking; it does not show track names, measure listening time, or combine music with Safari history. MusicKit may contact Apple Music, and Lock clears the summary.
+
 The question chips on Ask are fixed sentences in Swift, chosen from what is already loaded (sites, yesterday, research, repositories, places, booking pages). Apple Intelligence does not write those chips. When you send a question, the on-device model only phrases an evidence packet Swift already counted. `HistoryQuery` is the typed query (`pastport.history_query.v1`). `@Generable` types shape an answer. They do not decide the facts.
 
 ## MCP
