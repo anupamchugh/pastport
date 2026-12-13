@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import PastportKit
 import PastportMac
 import SwiftUI
@@ -35,8 +36,26 @@ struct PastportBarApp: App {
         // Screen lock clears cached history, photo activity and answers, and ends every Codex approval.
         ScreenLock.onLock { model.lockAndClear() }
         let server = McpSocketServer(broker: model.codex.broker)
-        model.codex.serveControl = { on in if on { try server.start() } else { server.stop() } }
-        model.codex.onRequest = { NSApp.activate(ignoringOtherApps: true) }
+        model.codex.serveControl = { on in if on {
+                try server.start()
+                if Bundle.main.bundleURL.pathExtension == "app" {
+                    Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) }
+                }
+            } else { server.stop() } }
+        model.codex.onRequest = { [weak model] in
+            NSApp.requestUserAttention(.informationalRequest)
+            guard Bundle.main.bundleURL.pathExtension == "app",
+                  let id = model?.codex.pending.last?.id else { return }
+            Task { @MainActor in
+                let center = UNUserNotificationCenter.current()
+                guard await center.notificationSettings().authorizationStatus == .authorized,
+                      model?.codex.pending.contains(where: { $0.id == id }) == true else { return }
+                let content = UNMutableNotificationContent()
+                content.title = "Pastport"
+                content.body = "Open Pastport to review an access request."
+                try? await center.add(UNNotificationRequest(identifier: "codex-approval", content: content, trigger: nil))
+            }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in server.stop() }
     }
 
