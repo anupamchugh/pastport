@@ -99,11 +99,13 @@ public struct AskComposer: View {
     public init(model: TimelineModel) { self.model = model }
 
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .bottom, spacing: 8) {
             TextField(model.canReadHistory ? "Ask about your history" : "Ask about your timeline",
                       text: $model.input, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...4)
+                .textFieldStyle(.plain)
+                .lineLimit(1...5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .onSubmit { model.ask() }
             if model.isAnswering {
                 Button { model.stopAnswer() } label: { Image(systemName: "stop.circle.fill") }
@@ -113,9 +115,13 @@ public struct AskComposer: View {
                 Button { model.ask() } label: { Image(systemName: "arrow.up.circle.fill") }
                     .buttonStyle(.plain).font(.title2).foregroundStyle(.tint)
                     .disabled(!model.canSend)
+                    .frame(minWidth: 44, minHeight: 44)
                     .accessibilityLabel("Send question")
             }
         }
+        .frame(minHeight: 50)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.muted.opacity(0.35)))
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 }

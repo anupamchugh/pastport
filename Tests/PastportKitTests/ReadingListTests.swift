@@ -137,3 +137,33 @@ struct ReadingListTests {
         #expect(source.readingList.isEmpty)
     }
 }
+
+@Suite("Reading List from Safari Bookmarks.plist")
+struct ReadingListBookmarkTests {
+    private func leaf(_ title: String, _ url: String) -> [String: Any] {
+        ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": url, "URIDictionary": ["title": title]]
+    }
+
+    @Test("only the com.apple.ReadingList folder is kept, and a sensitive page is dropped")
+    func readsThePlistFolder() {
+        let plist: [String: Any] = [
+            "Title": "",
+            "Children": [
+                ["Title": "Favorites", "Children": [leaf("Home", "https://favorite.example/home?q=secret")]],
+                [
+                    "Title": "com.apple.ReadingList",
+                    "Children": [
+                        leaf("A long article", "https://read.example/article?utm_source=x#part"),
+                        leaf("Clinic visit", "https://care.example/notes"),
+                        leaf("Second", "https://other.example/long"),
+                        ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "javascript:alert(1)", "URIDictionary": ["title": "Nope"]],
+                    ],
+                ],
+            ],
+        ]
+        let items = ReadingListBookmarks.items(in: plist)
+        #expect(items.map(\.url) == ["https://read.example/article", "https://other.example/long"])
+        #expect(items.map(\.title) == ["A long article", "Second"])
+        #expect(!items.contains { $0.url.contains("?") || $0.url.contains("favorite") || $0.title.contains("Clinic") })
+    }
+}

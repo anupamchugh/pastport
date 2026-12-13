@@ -31,9 +31,8 @@ public struct DeviceAuthenticator: Authenticating {
         ) {
             return .unlocked
         }
-        let code = await Task.detached {
-            SessionLock.ensureUnlocked(reason: reason, graceMinutes: graceMinutes)
-        }.value
+        // Stay on the main actor until the prompt is up. Suspending lets the system draw it.
+        let code = await SessionLock.ensureUnlocked(reason: reason, graceMinutes: graceMinutes)
         switch code {
         case 0: return .unlocked
         case 2: return .unavailable

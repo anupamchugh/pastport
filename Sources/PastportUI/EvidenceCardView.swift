@@ -87,6 +87,9 @@ public struct TrailTimelineView: View {
             VStack(alignment: .leading, spacing: 14) {
                 WindowChips(days: $model.days)
                 ImportedHistoryCard(model: model)
+                if model.importedHistoryActive, !model.recentHistory.isEmpty {
+                    WeekGridChart(visits: model.recentHistory)
+                }
                 HistorianCard(model: model)
                 SafariImportSection(model: model)
                 TrailChips(trail: $model.trail)

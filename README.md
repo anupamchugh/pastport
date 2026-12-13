@@ -19,9 +19,29 @@ The live history database is copied to a temporary location and queried read-onl
 - **Threads** — short bursts of related activity.
 - **Trackers** — redirects, interstitials, and attribution parameters.
 
+## Mac window
+
+After Touch ID, the Mac window is a sidebar: Pages, Reading List, open tabs, Ask, Night, Alfred, and Codex. Pages shows hour bars, the sites you opened most, and a 7-by-24 grid. Each cell is a count of pages opened. An empty cell means no page was opened then.
+
+The Reading List is read from a copy of Safari’s bookmarks file, and only the Reading List folder. Open tabs come from Safari after that read, and they do not hold the history load. A page’s **Copy link** puts the title and the address on the pasteboard with the query string and fragment removed.
+
+If macOS refuses the history copy, the locked screen explains Full Disk Access and opens that setting. Touch ID does not grant Full Disk Access. A newly installed Pastport is a new app to macOS, so an older switch does not carry over.
+
+**Night** compares Health sleep samples with pages opened from 11 p.m. to 4 a.m., and only after you press Compare. The sentences are built in Swift from those numbers. A page opened is not time awake, and the numbers do not say why a night went the way it did. Lock clears the comparison. The Mac development build is ad-hoc signed and does not include the HealthKit entitlement, so Health may refuse the read. The page counts still appear. The iPhone target does include that entitlement.
+
+Alfred lists GitHub repository names from a Batmobile helper you choose. It does not show clipboard text.
+
+The question chips on Ask are fixed sentences in Swift, chosen from what is already loaded (sites, yesterday, research, repositories, places, booking pages). Apple Intelligence does not write those chips. When you send a question, the on-device model only phrases an evidence packet Swift already counted. `HistoryQuery` is the typed query (`pastport.history_query.v1`). `@Generable` types shape an answer. They do not decide the facts.
+
+## MCP
+
+`pastport mcp` is a local stdio bridge. The tools are `pastport_status`, `pastport_search`, `pastport_top_sites`, and `pastport_query_trails`. A trail query is a `pastport.history_query.v1` value, at most 366 days, and it needs your approval of `history.query`. Results are site, kind, day, and a short path. Query strings are removed. Health and the Night comparison are not MCP tools.
+
 ## iPhone and iPad
 
 iOS does not let apps read Safari history, and Pastport on iPhone and iPad says so on its Timeline. The one way in is a Safari export you choose: export your history from Safari's settings, pick the ZIP in Pastport and pass Face ID. Only the history file is read, in memory, with size limits; query strings and fragments are dropped, passwords, cards and bookmarks in the ZIP are ignored, and the import is cleared when you lock or leave the app. Otherwise it builds a timeline from what iOS allows: **photo activity** (the same local, read-only Photos reader; screenshots are counted, never inspected) and **screenshots you add** with the photo picker. A screenshot's text is read on the device and emails, one-time codes and card numbers are replaced before it is shown or used; the image itself is not kept.
+
+After a Safari export is imported, the timeline shows the same week grid of pages opened. Shortcuts can open the locked timeline, hand a question to Ask, or import an export you choose. Those intents read nothing until you unlock. Siri does not speak the answer.
 
 **Ask → Timeline** answers over that evidence with Apple Foundation Models and three read-only tools (`timeline_counts`, `photo_activity`, `added_screenshots`). Answers stream, can be stopped, list the tools they used, and are kept only when every number in them appears in the evidence. Without Apple Intelligence, Ask replies with the recorded facts and says why. **Connected tools** works as on the Mac. Leaving the app clears everything that was read, like screen lock on the Mac.
 

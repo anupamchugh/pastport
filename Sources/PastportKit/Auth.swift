@@ -1,29 +1,28 @@
 import Foundation
 import LocalAuthentication
 
-/// Written once by the system's callback, read after the semaphore releases.
-private final class AuthOutcome: @unchecked Sendable { var succeeded = false }
+/// Holds the auth context until the system calls back. `LAContext` is not `Sendable`.
+private final class BiometricPrompt: @unchecked Sendable {
+    let context: LAContext
+    init(_ context: LAContext) { self.context = context }
+}
 
-/// Presents the system Touch ID prompt (with login-password / Apple Watch fallback)
-/// and blocks until the user decides.
-/// Returns: 0 authenticated · 1 failed/cancelled · 2 no auth available.
-public func biometricUnlock(reason: String) -> Int32 {
+/// Presents Touch ID, then the Mac password or Apple Watch.
+/// The call has to happen on the main actor. A background waiter never sees the sheet,
+/// so the Read button stays busy and history never loads.
+/// Returns 0 authenticated, 1 failed or cancelled, 2 no auth available.
+@MainActor
+public func biometricUnlock(reason: String) async -> Int32 {
     let context = LAContext()
     context.localizedCancelTitle = "Cancel"
-
-    // Touch ID first, with login-password / Apple Watch fallback. Use
-    // `.deviceOwnerAuthenticationWithBiometrics` for biometric-only.
     let policy: LAPolicy = .deviceOwnerAuthentication
-
     var evalError: NSError?
     guard context.canEvaluatePolicy(policy, error: &evalError) else { return 2 }
-
-    let gate = DispatchSemaphore(value: 0)
-    let outcome = AuthOutcome()
-    context.evaluatePolicy(policy, localizedReason: reason) { success, _ in
-        outcome.succeeded = success
-        gate.signal()
+    let prompt = BiometricPrompt(context)
+    return await withCheckedContinuation { continuation in
+        prompt.context.evaluatePolicy(policy, localizedReason: reason) { success, _ in
+            _ = prompt
+            continuation.resume(returning: success ? 0 : 1)
+        }
     }
-    gate.wait()
-    return outcome.succeeded ? 0 : 1
 }

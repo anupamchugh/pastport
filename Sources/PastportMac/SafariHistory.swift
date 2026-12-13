@@ -215,6 +215,28 @@ public func fetchChromiumVisits(database: URL, limit: Int = 1_000) throws -> [Vi
     }
 }
 
+/// Copy each Safari `Bookmarks.plist` that sits beside a history database and read only the Reading List.
+public func fetchSafariReadingList() -> [ReadingListItem] {
+    var seen = Set<String>()
+    var items: [ReadingListItem] = []
+    for database in historyDatabases() {
+        let bookmarks = database.deletingLastPathComponent().appending(path: "Bookmarks.plist")
+        for item in (try? readReadingList(at: bookmarks)) ?? [] where seen.insert(item.url).inserted {
+            items.append(item)
+        }
+    }
+    return items
+}
+
+private func readReadingList(at url: URL) throws -> [ReadingListItem] {
+    let copy = FileManager.default.temporaryDirectory.appending(path: "pastport-bookmarks-\(UUID().uuidString).plist")
+    try FileManager.default.copyItem(at: url, to: copy)
+    defer { try? FileManager.default.removeItem(at: copy) }
+    let data = try Data(contentsOf: copy)
+    let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+    return ReadingListBookmarks.items(in: plist)
+}
+
 /// Ask Safari, which is already running, for its open tabs. Titles and URLs are parsed afterwards.
 public func fetchLiveSafariTabs() throws -> [LiveTab] {
     let script = """

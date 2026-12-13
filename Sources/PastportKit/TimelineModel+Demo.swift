@@ -31,6 +31,7 @@ extension TimelineModel {
         travel = Bookings.scan(from: v).filter(\.isTravel)
         themes = s.categories.prefix(6).map { (name: $0.name, visits: $0.visits) }
         sites = s.topHosts
+        hours = s.hours
         trackerSignals = Trackers.scan(from: v)
         historyLoaded = true
         recommendedFocuses = availableFocuses

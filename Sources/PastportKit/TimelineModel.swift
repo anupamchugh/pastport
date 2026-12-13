@@ -91,8 +91,12 @@ public final class TimelineModel {
     public internal(set) var recommendedFocuses: [HistoryFocus] = [.overview]
     public internal(set) var suggestedQuestions: [String] = []
     public internal(set) var sites: [HostStat] = []
+    /// Visits per hour, 0…23, from the same snapshot as `sites`. Empty until a read.
+    public internal(set) var hours: [HourStat] = []
     public internal(set) var trackerSignals: [TrackerHit] = []
     public internal(set) var historyLoaded = false
+    /// The last read was refused because macOS blocked the Safari history copy.
+    public internal(set) var needsFullDiskAccess = false
     public internal(set) var journeyReceipt: JourneyReceipt?
     public internal(set) var agentTrailStops: [AgentTrailStop] = []
     public internal(set) var agentTrailStatus = ""
@@ -175,6 +179,15 @@ public final class TimelineModel {
     @ObservationIgnored var unlocked = false
     /// Observed: `canExport` reads it.
     var visits: [Visit] = []
+    /// Reading List pages from the Mac's Safari bookmarks. Empty until a read, and on iPhone.
+    public internal(set) var safariReadingList: [ReadingListItem] = []
+    public internal(set) var readingListNote = ""
+    /// Tabs Safari had open during the last read. Empty when Safari is closed or has not allowed Pastport.
+    public internal(set) var openTabs: [LiveTab] = []
+    public internal(set) var openTabsStatus = ""
+    /// Mac app installs these. Nil in tests and on iPhone, where those files cannot be read.
+    @ObservationIgnored public var loadReadingList: (@Sendable () async -> [ReadingListItem])?
+    @ObservationIgnored public var loadOpenTabs: (@Sendable () async -> [LiveTab])?
 
     /// The honest photo line for iPhone and iPad (spec section 2): ordinary photos are checked
     /// on device for scene labels; only screenshots are counted without being read.
@@ -285,10 +298,11 @@ public final class TimelineModel {
         codex.revoke()
         importedHistory?.clear(); importedHistoryActive = false; sampleActive = false; importStatus = ""
         visits = []; movements = []; threads = []; travel = []; themes = []; trailQuery = .bookings
+        safariReadingList = []; readingListNote = ""; openTabs = []; openTabsStatus = ""
         photoEvents = []; screenshots = []; turns = []; skepticReviews = [:]; historian = nil; input = ""; pendingQuestion = nil
         timelineAnswerer.reset()
         coverage = ""; profile = ""; journeyReceipt = nil
-        sites = []; trackerSignals = []; historyLoaded = false
+        sites = []; hours = []; trackerSignals = []; historyLoaded = false; needsFullDiskAccess = false
         historyFocus = .overview; recommendedFocuses = [.overview]; suggestedQuestions = []
         agentTrailStops = []; agentTrailStatus = ""; agentTrailRunning = false
         trail = .overview
@@ -516,7 +530,9 @@ public final class TimelineModel {
         } catch {
             guard token == generation else { return nil }
             let t = "\(error)"
-            status = t.lowercased().contains("operation not permitted")
+            let denied = t.lowercased().contains("operation not permitted")
+            needsFullDiskAccess = denied
+            status = denied
                 ? "Needs Full Disk Access — enable Pastport in System Settings › Privacy."
                 : t
             return nil
@@ -581,7 +597,8 @@ public final class TimelineModel {
             }
             codex.revoke()
             movements = []; threads = []; travel = []; themes = []; visits = []; trailQuery = .bookings
-            sites = []; trackerSignals = []; historyLoaded = false; turns = []; skepticReviews = [:]; historian = nil; journeyReceipt = nil
+            safariReadingList = []; readingListNote = ""; openTabs = []; openTabsStatus = ""
+            sites = []; hours = []; trackerSignals = []; historyLoaded = false; needsFullDiskAccess = false; turns = []; skepticReviews = [:]; historian = nil; journeyReceipt = nil
             timelineAnswerer.reset()
             agentTrailStops = []; agentTrailStatus = ""; agentTrailRunning = false
             let oldJourney = journey; journey = nil
@@ -597,11 +614,32 @@ public final class TimelineModel {
             }.value
             guard token == generation, !Task.isCancelled else { return }
             movements = scanned.leaks; threads = scanned.intents; travel = scanned.booked
-            sites = scanned.stats.topHosts; trackerSignals = scanned.trackers
+            sites = scanned.stats.topHosts; hours = scanned.stats.hours; trackerSignals = scanned.trackers
             themes = scanned.stats.categories.map { (name: $0.name, visits: $0.visits) }
             historyLoaded = true; historyFocus = .overview
             recommendedFocuses = availableFocuses; suggestedQuestions = questions(for: .overview)
-            guard !v.isEmpty else { status = "No retained visits in this window."; return }
+            if let loadReadingList {
+                let pages = await loadReadingList()
+                guard token == generation, !Task.isCancelled else { return }
+                safariReadingList = pages
+                readingListNote = pages.isEmpty ? "No Reading List pages were readable." : ""
+            }
+            if let loadOpenTabs {
+                openTabsStatus = "Asking Safari for open tabs…"
+                let readTabs = loadOpenTabs
+                Task { @MainActor in
+                    let tabs = await readTabs()
+                    guard token == generation else { return }
+                    openTabs = tabs
+                    openTabsStatus = tabs.isEmpty
+                        ? "No open Safari tabs. Allow Pastport to control Safari if macOS asks."
+                        : ""
+                }
+            }
+            guard !v.isEmpty else {
+                status = "No retained visits in this window."
+                return
+            }
             status = "Evidence ready. Choose a trail to explore."
             let session = HistoryJourney(visits: v, scope: coverage)
             journey = session

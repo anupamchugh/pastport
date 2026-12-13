@@ -23,9 +23,9 @@ public struct SessionStatus: View {
     public init(model: TimelineModel) { self.model = model }
 
     public var body: some View {
-        if model.busy, !model.status.isEmpty {
+        if !model.status.isEmpty, model.busy || model.attentionStatus != nil {
             HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
+                if model.busy { ProgressView().controlSize(.small) }
                 Text(model.status).font(.footnote).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }

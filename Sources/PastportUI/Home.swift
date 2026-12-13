@@ -46,8 +46,10 @@ public struct WelcomeView: View {
             Text(footnote)
                 .font(.footnote).multilineTextAlignment(.center)
                 .foregroundStyle(.secondary).frame(maxWidth: 360)
-            if let note = model.attentionStatus, !model.busy {
-                Text(note).font(.footnote).foregroundStyle(.secondary)
+            if model.busy || model.attentionStatus != nil {
+                if model.busy { ProgressView().controlSize(.small) }
+                Text(model.status.isEmpty ? "Working…" : model.status)
+                    .font(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).frame(maxWidth: 360)
             }
             if !model.canReadHistory {
@@ -129,6 +131,7 @@ public struct HomeView: View {
                 if !model.recentHistory.isEmpty {
                     recentTimeline
                 }
+                MacSourceLists(model: model)
                 AgentTrailSection(model: model)
                 Text("Explore your history").font(.headline).padding(.top, 8)
                 #endif
@@ -286,6 +289,52 @@ public struct HomeView: View {
 }
 
 #if os(macOS)
+private struct MacSourceLists: View {
+    let model: TimelineModel
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if model.historyLoaded {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Reading List").font(.headline)
+                if model.safariReadingList.isEmpty {
+                    Text(model.readingListNote.isEmpty ? "No Reading List pages were readable." : model.readingListNote)
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.safariReadingList.prefix(12)) { item in
+                        Button { open(item.url) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.callout).lineLimit(1)
+                                Text(item.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(.plain)
+                    }
+                }
+                Text("Open tabs").font(.headline)
+                if model.openTabs.isEmpty {
+                    Text(model.openTabsStatus.isEmpty ? "Safari tabs appear here after a read." : model.openTabsStatus)
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(model.openTabs.prefix(20).enumerated()), id: \.offset) { _, tab in
+                        Button { open(tab.url) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tab.title.isEmpty ? tab.url : tab.title).font(.callout).lineLimit(1)
+                                Text(tab.url).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private func open(_ address: String) {
+        guard let url = URL(string: address) else { return }
+        openURL(url)
+    }
+}
+
 private struct AgentTrailSection: View {
     @Bindable var model: TimelineModel
 

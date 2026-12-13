@@ -81,5 +81,5 @@ struct PaperCard: ViewModifier {
 }
 
 extension View {
-    func paperCard() -> some View { modifier(PaperCard()) }
+    public func paperCard() -> some View { modifier(PaperCard()) }
 }

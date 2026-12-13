@@ -19,6 +19,12 @@ struct PastportBarApp: App {
 
     init() {
         let model = Self.makeModel()
+        model.loadReadingList = {
+            await Task.detached { fetchSafariReadingList() }.value
+        }
+        model.loadOpenTabs = {
+            await Task.detached { (try? fetchLiveSafariTabs()) ?? [] }.value
+        }
         _model = State(initialValue: model)
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -42,6 +48,7 @@ struct PastportBarApp: App {
                 .preferredColorScheme(Self.screenshotScheme)
         }
         .defaultSize(width: 1000, height: 700)
+        .defaultLaunchBehavior(.presented)
 
         // Plus the menu-bar item.
         MenuBarExtra("Pastport", systemImage: "clock.arrow.circlepath") {

@@ -140,7 +140,7 @@ if noLock {
     FileHandle.standardError.write(Data("pastport: Touch ID skipped for this process.\n".utf8))
 } else {
     if relock { SessionLock.relock() }
-    switch SessionLock.ensureUnlocked(
+    switch await SessionLock.ensureUnlocked(
         reason: "unlock your Safari browsing history",
         graceMinutes: relock ? 0 : grace
     ) {

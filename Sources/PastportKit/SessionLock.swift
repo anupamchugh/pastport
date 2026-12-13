@@ -48,9 +48,9 @@ public enum SessionLock {
 
     /// Ensure the session is unlocked, reusing a recent unlock when allowed.
     /// Returns: 0 unlocked · 1 failed/cancelled · 2 no auth available.
-    public static func ensureUnlocked(reason: String, graceMinutes: Int) -> Int32 {
+    public static func ensureUnlocked(reason: String, graceMinutes: Int) async -> Int32 {
         if withinGrace(graceMinutes) { return 0 }
-        let code = biometricUnlock(reason: reason)
+        let code = await biometricUnlock(reason: reason)
         if code == 0 { stampNow() }
         return code
     }
