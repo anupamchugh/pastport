@@ -99,27 +99,38 @@ public struct AskComposer: View {
     public init(model: TimelineModel) { self.model = model }
 
     public var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(model.canReadHistory ? "Ask about your history" : "Ask about your timeline",
-                      text: $model.input, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...5)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .onSubmit { model.ask() }
+        VStack(spacing: 6) {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(model.canReadHistory ? "Ask about your history" : "Ask about your timeline",
+                          text: $model.input, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .submitLabel(.send)
+                    .onSubmit { if model.canSend { model.ask() } }
+                if model.isAnswering {
+                    Button { model.stopAnswer() } label: { Image(systemName: "stop.circle.fill") }
+                        .buttonStyle(.plain).font(.title2).foregroundStyle(.tint)
+                        .accessibilityLabel("Stop answer")
+                } else {
+                    Button { model.ask() } label: { Image(systemName: "arrow.up.circle.fill") }
+                        .buttonStyle(.plain).font(.title2).foregroundStyle(.tint)
+                        .disabled(!model.canSend)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Send question")
+                }
+            }
+            .frame(minHeight: 50)
             if model.isAnswering {
-                Button { model.stopAnswer() } label: { Image(systemName: "stop.circle.fill") }
-                    .buttonStyle(.plain).font(.title2).foregroundStyle(.tint)
-                    .accessibilityLabel("Stop answer")
-            } else {
-                Button { model.ask() } label: { Image(systemName: "arrow.up.circle.fill") }
-                    .buttonStyle(.plain).font(.title2).foregroundStyle(.tint)
-                    .disabled(!model.canSend)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("Send question")
+                Text(model.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                     ? "Answering. Stop is available."
+                     : "Draft stays here. Send it after this answer finishes.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
             }
         }
-        .frame(minHeight: 50)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.muted.opacity(0.35)))
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -155,6 +166,21 @@ public struct AskTurnView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(answerText).font(.callout).textSelection(.enabled)
                     .foregroundStyle(turn.answer.isEmpty ? .secondary : .primary)
+                if turn.status == .answered, let onFollowUp {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Self.followUpQuestions, id: \.self) { question in
+                                Button { onFollowUp(question) } label: {
+                                    Text(question).font(.caption).lineLimit(1)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(.tint.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .accessibilityLabel("Follow-up questions")
+                }
                 if !turn.evidenceKinds.isEmpty {
                     HStack(spacing: 6) { ForEach(turn.evidenceKinds, id: \.self) { SourceLabel($0.sourceLabel) } }
                 }
@@ -170,9 +196,6 @@ public struct AskTurnView: View {
                             }
                         }
                         Button("Preview Markdown…") { showingMarkdown = true }.font(.caption)
-                        if let onFollowUp {
-                            Button("Ask a follow-up") { onFollowUp("Find more related pages") }.font(.caption)
-                        }
                     }
                 }
                 if !basis.isEmpty || !turn.toolsUsed.isEmpty {
@@ -219,6 +242,11 @@ public struct AskTurnView: View {
     }
 
     private static let basisMarker = "\nSource evidence: "
+    private static let followUpQuestions = [
+        "Find related items",
+        "What else happened around then?",
+        "Show another day",
+    ]
     private var sourceHosts: [String] {
         Array(Set(turn.matchingSources.map { $0.url.host ?? "" })).sorted()
     }
