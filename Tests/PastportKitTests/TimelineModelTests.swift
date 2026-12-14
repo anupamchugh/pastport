@@ -600,6 +600,42 @@ struct HomeSearchTests {
         #expect(model.visits.count == 3 && source.isLoaded)
     }
 
+    @Test func selectedFileCanSkipExtraAuthentication() async throws {
+        let (model, _, log) = importModel(auth: .cancelled)
+        model.importSafariExport(from: try exportZip(), requireAuthentication: false)
+        try await waitUntil { !model.busy }
+        #expect(model.historyLoaded && model.importedHistoryActive)
+        #expect(!log.value.contains("authenticate"))
+        model.keepUnlockedWhileSwitching = true
+        model.enteredBackground()
+        #expect(!model.isLocked && !model.recentHistory.isEmpty)
+        model.lockAndClear()
+        #expect(!model.keepUnlockedWhileSwitching)
+        #expect(model.recentHistory.isEmpty)
+    }
+
+    @Test func onlySelectedLabelsReachIdeaPrompt() throws {
+        let visit = Visit(time: Date(), title: "Roads \"and\" trees", url: "https://map.example/private?q=secret")
+        let item = IdeaReference(visit)
+        let json = try item.prompt("Make a sketch")
+        let decoded = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+        #expect(decoded == ["title": visit.title, "source": "map.example", "request": "Make a sketch"])
+        #expect(item.url?.absoluteString == "https://map.example/private")
+    }
+
+    @Test func suggestedPagesAndActivities() {
+        let now = Date.now
+        let visits = ["javascript:foo", "https://u:p@a.example", "https://a.example/p?q=secret", "https://a.example/p#x"]
+            .map { Visit(time: now, title: "Maps", url: $0) }
+        #expect(Visit.revisitSuggestions(visits).compactMap(\.revisitURL).map(\.absoluteString) == ["https://a.example/p"])
+        for kind in ["visit", "take", "journal", "listening", "unknown"] {
+            let text = #"{"version":1,"at":100,"title":"Test","kind":"\#(kind)","id":"one"}"#
+            #expect((SelectedActivity.review(text) != nil) == ["visit", "take", "journal"].contains(kind))
+            let timed = String(text.dropLast()) + #","seconds":12}"#
+            #expect((SelectedActivity.review(timed) != nil) == (kind == "listening"))
+        }
+    }
+
     @Test func deniedAuthenticationNeverOpensTheFile() async throws {
         let (model, source, _) = importModel(auth: .cancelled)
         // The file does not exist: reading it would give a different message than the unlock failure.

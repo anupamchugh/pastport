@@ -86,6 +86,18 @@ public struct TrailTimelineView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 WindowChips(days: $model.days)
+                #if os(iOS)
+                Toggle("Keep unlocked while switching apps", isOn: $model.keepUnlockedWhileSwitching)
+                if model.keepUnlockedWhileSwitching {
+                    Text("This session stays open when you leave, including after locking your phone. Use Lock and clear when finished.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                #endif
+                NavigationLink {
+                    if !model.isLocked { ActivityReview(model: model) }
+                } label: {
+                    Label("My day · Add shared activity", systemImage: "calendar")
+                }
                 ImportedHistoryCard(model: model)
                 if model.importedHistoryActive, !model.recentHistory.isEmpty {
                     WeekGridChart(visits: model.recentHistory)

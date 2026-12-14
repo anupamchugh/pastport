@@ -51,6 +51,7 @@ struct MacHistoryShell: View {
                 Section("Ask") {
                     Label("Ask", systemImage: "bubble.left.and.text.bubble.right").tag(MacSection.ask)
                     Label("Night", systemImage: "moon.stars").tag(MacSection.night)
+                    Label("My day", systemImage: "calendar.day.timeline.left").tag(MacSection.activity)
                     Label("Music", systemImage: "music.note.list").tag(MacSection.music)
                     Label("Alfred", systemImage: "link").tag(MacSection.alfred)
                     Label("Codex", systemImage: "terminal").tag(MacSection.codex)
@@ -65,6 +66,7 @@ struct MacHistoryShell: View {
             case .tabs: openTabs
             case .ask: EvidenceAskView(model: model)
             case .night: night
+            case .activity: ActivityReview(model: model)
             case .music: music
             case .alfred: AlfredReferencesView(model: model)
             case .codex: CodexConnectionView(model: model)
@@ -247,7 +249,7 @@ struct MacHistoryShell: View {
 }
 
 private enum MacSection: Hashable {
-    case pages, reading, tabs, ask, night, music, alfred, codex
+    case pages, reading, tabs, ask, night, music, alfred, codex, activity
 }
 
 /// Sleep hours from Health beside pages opened from 11 p.m. to 4 a.m. Cleared on lock.
