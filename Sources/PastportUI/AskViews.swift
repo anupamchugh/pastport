@@ -39,12 +39,14 @@ public struct EvidenceAskView: View {
                 Text(model.canReadHistory ? "Ask about your history" : "Ask about your timeline").font(.title2.bold())
                 Text("Answers come from what you have read, on this device.")
                     .font(.footnote).foregroundStyle(.secondary)
-                ForEach(model.starterQuestions, id: \.self) { question in
-                    Button { model.input = question; model.ask() } label: {
-                        Text(question).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
+                if !model.starterQuestions.isEmpty && model.input.isEmpty {
+                    Menu("Suggested questions", systemImage: "lightbulb") {
+                        ForEach(model.starterQuestions, id: \.self) { question in
+                            Button(question) { model.input = question }
+                        }
                     }
-                    .buttonStyle(.bordered).controlSize(.large).disabled(model.busy)
+                    .disabled(model.busy)
+                    .accessibilityHint("Choose a question to edit before sending.")
                 }
             }
         } else {
@@ -316,7 +318,7 @@ struct HistoryPageRow: View {
             }
             Text("\(source.url.host ?? "") · \(source.date.formatted(date: .abbreviated, time: .omitted))")
                 .font(.caption).foregroundStyle(.secondary)
-            HStack {
+            Menu("Link options", systemImage: "ellipsis.circle") {
                 if source.originalURL != source.url {
                     Button("Open original link…") { confirmOriginal = true }
                 }
