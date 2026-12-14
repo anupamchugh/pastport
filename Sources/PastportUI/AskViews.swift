@@ -96,6 +96,12 @@ private struct PendingQuestionCard: View {
 }
 
 public struct AskComposer: View {
+    @State private var reference: IdeaReference?
+
+    private var references: [IdeaReference] {
+        Visit.revisitSuggestions(model.recentHistory).map(IdeaReference.init)
+            + model.activities.prefix(12).map(IdeaReference.init)
+    }
     @Bindable var model: TimelineModel
 
     public init(model: TimelineModel) { self.model = model }
@@ -103,6 +109,23 @@ public struct AskComposer: View {
     public var body: some View {
         VStack(spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
+                if !references.isEmpty {
+                    Menu {
+                        ForEach(references) { item in
+                            Button { reference = item } label: {
+                                Text(verbatim: "\(item.title) · \(item.source)")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "at").frame(width: 40, height: 44)
+                    }
+                    .accessibilityLabel("Brainstorm with a page or activity")
+                    .sheet(item: $reference) { item in
+                        if references.contains(where: { $0.id == item.id }) {
+                            IdeaSheet(item: item, request: model.input)
+                        }
+                    }
+                }
                 TextField(model.canReadHistory ? "Ask about your history" : "Ask about your timeline",
                           text: $model.input, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -415,5 +438,76 @@ public struct ExperimentDocument: FileDocument {
 
     public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
+    }
+}
+
+private struct IdeaSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: IdeaReference
+    @State var request: String
+    @State private var tags: [String] = []
+    @State private var result = ""
+    @State private var note = ""
+    @State private var job: Task<Void, Never>?
+    @AppStorage("pastport.ideaGuide") private var guide = "Memo"
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Brainstorm").font(.title.bold())
+                    Spacer()
+                    Button("Done") { dismiss() }
+                }
+                TextField("Guide name", text: $guide)
+                Text(verbatim: item.title).font(.headline)
+                Text(verbatim: item.source).foregroundStyle(.secondary)
+                if let url = item.url { Link("Open original page", destination: url) }
+                Text("Only the title and source label accompany your question. No page contents are read.")
+                    .font(.footnote)
+                TextField("What could I build from this?", text: $request, axis: .vertical)
+                    .lineLimit(2...5).textFieldStyle(.roundedBorder)
+                Button("Suggest topic tags") { run(tagsOnly: true) }.disabled(job != nil)
+                ForEach(tags, id: \.self) { tag in
+                    Button { request += " #" + tag } label: { Text(verbatim: "#" + tag) }
+                }
+                if let job {
+                    HStack { ProgressView(); Button("Stop") { job.cancel(); self.job = nil } }
+                } else {
+                    Button("Brainstorm with \(guide)") { run(tagsOnly: false) }.buttonStyle(.borderedProminent)
+                }
+                if !note.isEmpty { Text(note).foregroundStyle(.secondary) }
+                if !result.isEmpty {
+                    Text("Suggested idea").font(.headline)
+                    Text(verbatim: result).textSelection(.enabled)
+                    ShareLink(item: result)
+                }
+            }.padding()
+        }
+        .frame(minWidth: 280, minHeight: 340)
+        .onDisappear { job?.cancel() }
+    }
+
+    private func run(tagsOnly: Bool) {
+        note = ""
+        let question = request.isEmpty ? "Suggest a project and a small test" : request
+        if !tagsOnly { result = "" }
+        job = Task { @MainActor in
+            defer { if !Task.isCancelled { job = nil } }
+            do {
+                if tagsOnly {
+                    let suggestions = try await item.suggestTags()
+                    try Task.checkCancellation()
+                    tags = suggestions
+                    note = tags.isEmpty ? "No tags suggested." : "Tap a tag to add it to your question."
+                } else {
+                    let draft = try await item.brainstorm(question)
+                    try Task.checkCancellation()
+                    result = draft.idea + "\n\n" + draft.experiment
+                }
+            } catch {
+                if !Task.isCancelled { note = "Couldn’t generate this on device. Try a shorter question or check Apple Intelligence." }
+            }
+        }
     }
 }

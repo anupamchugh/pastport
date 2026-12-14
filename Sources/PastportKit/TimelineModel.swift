@@ -121,6 +121,13 @@ public final class TimelineModel {
     public internal(set) var skepticReviews: [AskTurn.ID: SkepticState] = [:]
     /// The Historian's story of the window, in memory only. Every lock clears it.
     public internal(set) var historian: HistorianStory?
+    public var keepUnlockedWhileSwitching = false
+
+    public func enteredBackground() {
+        if isLocked || !keepUnlockedWhileSwitching { lockAndClear() }
+    }
+
+    public var activities: [SelectedActivity] = []
     public var input = ""
     /// A question the "Ask Pastport" App Intent handed over. It waits, unread and unanswered,
     /// until the person unlocks; then it is asked once. Every lock clears it.
@@ -292,6 +299,8 @@ public final class TimelineModel {
     }
 
     public func lockAndClear() {
+        keepUnlockedWhileSwitching = false
+        activities = []
         generation = UUID()
         operation?.cancel(); operation = nil; operationID = nil
         unlocked = false; busy = false; isLocked = true
@@ -368,11 +377,10 @@ public final class TimelineModel {
 
     // MARK: Safari export (iPhone and iPad)
 
-    /// Reads a Safari export ZIP the person chose. Face ID comes first and the file is opened only after it
-    /// succeeds. A failure leaves what was on screen as it was and says why in `importStatus`; a success keeps the
+    /// A person choosing a ZIP in the foreground can opt out of the extra authentication step. A failure leaves what was on screen as it was and says why in `importStatus`; a success keeps the
     /// scrubbed visits in memory until the next lock.
-    public func importSafariExport(from url: URL) {
-        importSafariExport {
+    public func importSafariExport(from url: URL, requireAuthentication: Bool = true) {
+        importSafariExport(requireAuthentication: requireAuthentication) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             return try SafariExport.read(from: url)
@@ -384,7 +392,7 @@ public final class TimelineModel {
         importSafariExport { try SafariExport.read(bytes: data) }
     }
 
-    private func importSafariExport(_ read: @escaping @Sendable () throws -> SafariExportResult) {
+    private func importSafariExport(requireAuthentication: Bool = true, _ read: @escaping @Sendable () throws -> SafariExportResult) {
         guard let importedHistory, !busy else { return }
         let token = generation
         busy = true
@@ -398,10 +406,13 @@ public final class TimelineModel {
                     if imported { loadTrail() }
                 }
             }
-            status = "Waiting for Face ID…"
-            let result = await authenticator.unlock(reason: "import your Safari history export", graceMinutes: 0)
-            guard token == generation, !Task.isCancelled else { authenticator.relock(); return }
-            guard result == .unlocked else { importStatus = Self.unlockFailed; return }
+            if requireAuthentication {
+                status = "Waiting for Face ID…"
+                let result = await authenticator.unlock(reason: "import your Safari history export", graceMinutes: 0)
+                guard token == generation, !Task.isCancelled else { authenticator.relock(); return }
+                guard result == .unlocked else { importStatus = Self.unlockFailed; return }
+            }
+            guard token == generation, !Task.isCancelled else { return }
             status = "Reading the export on this device…"
             let outcome: Result<SafariExportResult, SafariExportError> = await Task.detached {
                 do { return .success(try read()) } catch let error as SafariExportError {
@@ -416,7 +427,7 @@ public final class TimelineModel {
                 importedHistory.load(export)
                 importedHistoryActive = true; sampleActive = false
                 unlocked = true; isLocked = false
-                importStatus = "Imported. This stays in memory on this device until you lock or leave Pastport."
+                importStatus = "Imported into this session. Lock and clear removes it."
                 imported = true
             }
         }

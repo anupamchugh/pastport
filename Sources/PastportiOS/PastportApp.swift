@@ -16,6 +16,11 @@ struct PastportApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
+                .overlay {
+                    if scenePhase != .active {
+                        Color(uiColor: .systemBackground).ignoresSafeArea().allowsHitTesting(false)
+                    }
+                }
                 .onAppear {
                     #if DEBUG
                     // Fictional data for development screenshots. Debug builds only.
@@ -34,8 +39,7 @@ struct PastportApp: App {
                 }
         }
         .onChange(of: scenePhase) { _, phase in
-            // Leaving the app clears everything that was read, like screen lock on the Mac.
-            if phase == .background { model.lockAndClear() }
+            if phase == .background { model.enteredBackground() }
         }
     }
 }
